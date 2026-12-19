@@ -77,7 +77,7 @@
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '8';
+const VERSION = '9';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
@@ -94,6 +94,17 @@ let state = 'idle', stream = null, cur = null, splitting = false;
 let sessionStart = 0, fileStart = 0, lastSound = 0, tick = null, lockUntil = 0;
 let audioCtx = null, analyser = null, meterStream = null, buf = null;
 let wakeLock = null, idleSince = Date.now();
+
+// ---------- Diagnostic log (shown in the hidden list) ----------
+function log(msg) {
+  try {
+    const l = JSON.parse(localStorage.getItem('log') || '[]');
+    l.push(new Date().toLocaleString('de-DE') + '  ' + msg);
+    localStorage.setItem('log', JSON.stringify(l.slice(-200)));
+  } catch (e) {}
+}
+addEventListener('error', e => log('JS-Fehler: ' + e.message));
+addEventListener('unhandledrejection', e => log('Promise-Fehler: ' + (e.reason && (e.reason.name + ' ' + e.reason.message))));
 
 // ---------- Screen ----------
 // Each screen is a list of blocks; each block is a list of lines.
@@ -166,7 +177,7 @@ async function allFiles() {
 async function fileBlob(f) {
   const range = IDBKeyRange.bound([f.id, 0], [f.id, Infinity]);
   const chunks = await asPromise((await db()).transaction('chunks').objectStore('chunks').getAll(range));
-  return new Blob(chunks.map(c => c.blob), { type: f.mime });
+  return new Blob(chunks.map(c => c.data || c.blob), { type: f.mime });
 }
 function fileName(f) {
   const d = new Date(f.start), p = n => String(n).padStart(2, '0');
@@ -184,13 +195,16 @@ async function getMic() {
   stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
   });
-  stream.getAudioTracks()[0].onended = () => { if (state === 'recording') stop(); };
+  const track = stream.getAudioTracks()[0];
+  log('Mikrofon offen: ' + track.label + ' ' + JSON.stringify(track.getSettings()));
+  track.onended = () => { log('Mikrofon beendet'); if (state === 'recording') stop('Mikrofon beendet'); };
+  track.onmute = () => log('Mikrofon stumm (mute)');
+  track.onunmute = () => log('Mikrofon wieder an (unmute)');
   return stream;
 }
 // Must run inside the tap: iOS only allows sound after a user gesture.
 function unlockAudio() {
   try { voice.src = SILENCE_URL; voice.play().catch(() => {}); } catch (e) {}
-  try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}
   try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) {}
 }
 // Announcements recorded by Tom. Anything without a clip falls back to the iPad's voice.
@@ -204,25 +218,15 @@ const voice = new Audio();
 const clipUrls = {};
 for (const [text, path] of Object.entries(CLIPS))
   fetch(path).then(r => r.ok ? r.blob() : null).then(b => { if (b) clipUrls[text] = URL.createObjectURL(b); }).catch(() => {});
+// Only Tom's recorded clips, never the iPad's computer voice. If a clip fails: silence.
 function speak(text) {
-  if (!CLIPS[text]) return speakTTS(text);
   return new Promise(ok => {
+    if (!CLIPS[text]) return ok();
     voice.onended = ok;
-    voice.onerror = () => speakTTS(text).then(ok);
+    voice.onerror = () => { log('Clip-Fehler: ' + text); ok(); };
     voice.src = clipUrls[text] || CLIPS[text];
-    voice.play().catch(() => speakTTS(text).then(ok));
+    voice.play().catch(e => { log('Clip nicht abgespielt: ' + text + ' ' + e.name); ok(); });
     setTimeout(ok, 5000); // never hang
-  });
-}
-function speakTTS(text) {
-  return new Promise(ok => {
-    try {
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'de-DE'; u.rate = 0.9; // no explicit voice: iOS uses its default German voice
-      u.onend = u.onerror = ok;
-      speechSynthesis.speak(u);
-    } catch (e) { ok(); }
-    setTimeout(ok, 4000); // never hang if speech fails
   });
 }
 function setupMeter() {
@@ -251,14 +255,24 @@ async function newFile() {
   const f = { id: Date.now(), start: Date.now(), done: false, uploaded: false };
   const writes = [];
   let seq = 0;
+  let bytes = 0;
   recorder.ondataavailable = e => {
-    if (e.data && e.data.size) writes.push(put('chunks', { file: f.id, seq: seq++, blob: e.data }));
+    const size = e.data ? e.data.size : 0;
+    if (!size) { log('Leerer Datenblock'); return; }
+    bytes += size;
+    const n = seq++;
+    writes.push(e.data.arrayBuffer()
+      .then(data => put('chunks', { file: f.id, seq: n, data }))
+      .catch(err => log('Speicherfehler Block ' + n + ': ' + err.name + ' ' + err.message)));
   };
+  recorder.onerror = e => log('Recorder-Fehler: ' + (e.error && e.error.name));
+  recorder.onstart = () => log('Recorder läuft: ' + recorder.mimeType);
   recorder.start(CHUNK_MS);
+  log('Aufnahme gestartet, Mikrofon: ' + stream.getAudioTracks().map(t => t.readyState + (t.muted ? '/stumm' : '')).join(','));
   f.mime = recorder.mimeType || mime || 'audio/mp4';
   f.name = fileName(f);
   await put('files', f);
-  cur = { f, recorder, writes };
+  cur = { f, recorder, writes, bytes: () => bytes, blocks: () => seq };
   fileStart = Date.now();
 }
 function finishFile(c) {
@@ -268,7 +282,8 @@ function finishFile(c) {
         await Promise.all(c.writes);
         c.f.end = Date.now(); c.f.done = true;
         await put('files', c.f);
-      } catch (e) {}
+        log(`Gespeichert: ${c.f.name}, ${c.blocks()} Blöcke, ${Math.round(c.bytes() / 1024)} KB`);
+      } catch (e) { log('Fehler beim Abschließen: ' + e.name + ' ' + e.message); }
       ok();
     };
     try { c.recorder.stop(); } catch (e) { c.recorder.onstop(); }
@@ -291,6 +306,7 @@ async function start() {
   try {
     await getMic();
   } catch (e) {
+    log('Mikrofon verweigert: ' + e.name + ' ' + e.message);
     setState('denied');
     return;
   }
@@ -312,12 +328,14 @@ async function start() {
 function onTick() {
   const now = Date.now();
   if (heardSound()) lastSound = now;
-  if (now - lastSound > SILENCE_MS || now - sessionStart > MAX_MS) { stop(); return; }
+  if (now - lastSound > SILENCE_MS) { stop('Stille'); return; }
+  if (now - sessionStart > MAX_MS) { stop('Höchstdauer'); return; }
   if (now - fileStart >= SPLIT_MS && !splitting) split();
   showTime();
 }
-async function stop() {
+async function stop(reason) {
   if (state !== 'recording') return;
+  log('Stopp: ' + (reason || 'Tippen'));
   state = 'saving';
   clearInterval(tick);
   lockUntil = Date.now() + SAVED_MS + 500;
@@ -401,7 +419,6 @@ function stopPlay(note) {
   if (player.src.startsWith('blob:') && player.src !== SILENCE_URL) URL.revokeObjectURL(player.src);
 }
 async function togglePlay(f, row) {
-  speechSynthesis.cancel();
   voice.pause();
   const same = playing && playing.row === row;
   stopPlay();
@@ -416,6 +433,7 @@ async function togglePlay(f, row) {
     player.src = URL.createObjectURL(new Blob([blob], { type: f.mime.split(';')[0] }));
     await player.play();
   } catch (e) {
+    log('Abspielfehler ' + f.name + ': ' + e.name + ' ' + e.message);
     stopPlay('Fehler: ' + (e.name || '') + ' ' + (e.message || ''));
   }
 }
@@ -433,7 +451,6 @@ $('listen').addEventListener('click', e => {
 });
 $('back').addEventListener('click', () => {
   stopPlay();
-  speechSynthesis.cancel();
   voice.pause();
   $('hear').classList.remove('open');
   setState('idle');
@@ -446,10 +463,13 @@ async function openList() {
   const el = $('list');
   el.innerHTML = `<button id="close">Schließen</button> Version ${VERSION} · ${files.length} Aufnahmen`;
   for (const f of files) {
-    const mins = f.end ? Math.round((f.end - f.start) / 60000) + ' min' : '? min';
+    const mins = f.end ? Math.round((f.end - f.start) / 1000) + ' s' : '? s';
+    const range = IDBKeyRange.bound([f.id, 0], [f.id, Infinity]);
+    const chunks = await asPromise((await db()).transaction('chunks').objectStore('chunks').getAll(range));
+    const kb = Math.round(chunks.reduce((n, c) => n + (c.data ? c.data.byteLength : c.blob.size), 0) / 1024);
     const row = document.createElement('div');
     row.className = 'item';
-    row.innerHTML = `${f.name} · ${mins} · ${f.uploaded ? 'hochgeladen' : 'nur auf dem iPad'}<br>` +
+    row.innerHTML = `${f.name} · ${mins} · ${chunks.length} Blöcke · ${kb} KB<br>` +
                     '<button class="play">Abspielen</button><button class="share">Teilen</button>';
     row.querySelector('.play').onclick = async () => {
       const a = document.createElement('audio');
@@ -462,6 +482,10 @@ async function openList() {
     };
     el.appendChild(row);
   }
+  const pre = document.createElement('pre');
+  pre.style.cssText = 'white-space:pre-wrap;font-size:16px;color:#aaa';
+  pre.textContent = 'Protokoll (neueste oben):\n' + JSON.parse(localStorage.getItem('log') || '[]').reverse().join('\n');
+  el.appendChild(pre);
   $('close').onclick = () => { el.classList.remove('open'); el.innerHTML = ''; idleSince = Date.now(); };
   el.classList.add('open');
 }
@@ -474,8 +498,9 @@ async function keepAwake() {
   } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => {
+  log('Sichtbarkeit: ' + document.visibilityState);
   if (document.visibilityState === 'visible') keepAwake();
-  else if (state === 'recording') stop(); // app left during a recording: save it
+  else if (state === 'recording') stop('App verlassen'); // app left during a recording: save it
 });
 
 // Updates: reload only when idle for 10 minutes (after a reload the microphone is asked for again).
@@ -489,6 +514,7 @@ setInterval(async () => {
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 navigator.storage?.persist?.();
+log(`App gestartet, Version ${VERSION}, ${navigator.standalone ? 'Home-Bildschirm' : 'Safari'}`);
 recoverUnfinished();
 keepAwake();
 setState('idle');
