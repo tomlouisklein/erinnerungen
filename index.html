@@ -78,7 +78,7 @@
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '5';
+const VERSION = '6';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
@@ -190,10 +190,32 @@ async function getMic() {
 }
 // Must run inside the tap: iOS only allows sound after a user gesture.
 function unlockAudio() {
+  try { voice.src = SILENCE_URL; voice.play().catch(() => {}); } catch (e) {}
   try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}
   try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) {}
 }
+// Announcements recorded by Tom. Anything without a clip falls back to the iPad's voice.
+const CLIPS = {
+  'Aufnahme gestartet': 'sounds/aufnahme_gestartet.m4a',
+  'Aufnahme gespeichert': 'sounds/aufnahme_gespeichert.m4a',
+  'Zum Anhören auf eine Aufnahme tippen': 'sounds/zum_anhoeren_auf_eine_aufnahme_tippen.m4a',
+};
+const voice = new Audio();
+// Load the clips once as in-memory files (plays reliably in Safari, also offline via the service worker).
+const clipUrls = {};
+for (const [text, path] of Object.entries(CLIPS))
+  fetch(path).then(r => r.ok ? r.blob() : null).then(b => { if (b) clipUrls[text] = URL.createObjectURL(b); }).catch(() => {});
 function speak(text) {
+  if (!CLIPS[text]) return speakTTS(text);
+  return new Promise(ok => {
+    voice.onended = ok;
+    voice.onerror = () => speakTTS(text).then(ok);
+    voice.src = clipUrls[text] || CLIPS[text];
+    voice.play().catch(() => speakTTS(text).then(ok));
+    setTimeout(ok, 5000); // never hang
+  });
+}
+function speakTTS(text) {
   return new Promise(ok => {
     try {
       const u = new SpeechSynthesisUtterance(text);
@@ -376,6 +398,7 @@ function stopPlay() {
 }
 async function togglePlay(f, row) {
   speechSynthesis.cancel();
+  voice.pause();
   const same = playing && playing.row === row;
   stopPlay();
   if (same) return;
@@ -394,6 +417,7 @@ $('listen').addEventListener('click', e => {
 $('back').addEventListener('click', () => {
   stopPlay();
   speechSynthesis.cancel();
+  voice.pause();
   $('hear').classList.remove('open');
   setState('idle');
   lockUntil = Date.now() + 1000;
