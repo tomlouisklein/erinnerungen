@@ -36,19 +36,19 @@
   [data-state=saved]  { background: #fff; color: #000; }
   [data-state=denied] { background: #000; color: #FFD600; }
 
-  [data-state=hear] { background: #4A1D5C; color: #fff; }
+  [data-state=hear] { background: #3F2A6B; color: #fff; }
 
-  /* Aubergine "Anhören" button: a big rounded card on the red screen (only there). */
+  /* Indigo-violet "Anhören" button: a big rounded card on the red screen (only there). */
   #listen { display: none; position: fixed; left: 5vw; right: 5vw; bottom: calc(4vh + env(safe-area-inset-bottom)); height: 20vh; z-index: 2;
             box-sizing: border-box; border: 0; border-radius: 4vh; box-shadow: 0 1vh 2.5vh rgba(0,0,0,.35);
-            background: #4A1D5C; color: #fff; font: 800 min(11vh, 13vw) -apple-system, sans-serif;
+            background: linear-gradient(170deg, #625086, #342258); color: #fff; font: 800 min(11vh, 13vw) -apple-system, sans-serif;
             align-items: center; justify-content: center; gap: .35em; }
   [data-state=idle] #listen { display: flex; }
   [data-state=idle] #screen { bottom: calc(26vh + env(safe-area-inset-bottom)); }
   .tri { width: 0; height: 0; border-left: .75em solid currentColor; border-top: .45em solid transparent; border-bottom: .45em solid transparent; }
 
   /* Anhören screen: big list of her recordings, newest first. */
-  #hear { display: none; position: fixed; inset: 0; z-index: 3; flex-direction: column; background: #4A1D5C; color: #fff; }
+  #hear { display: none; position: fixed; inset: 0; z-index: 3; flex-direction: column; background: #3F2A6B; color: #fff; }
   #hear.open { display: flex; }
   #back { flex: 0 0 20vh; box-sizing: border-box; border: 0; border-bottom: .8vh solid #fff; padding-top: env(safe-area-inset-top);
           background: #C00000; color: #fff; font: 800 min(10vh, 12vw) -apple-system, sans-serif; }
@@ -78,7 +78,7 @@
 <div id="list"></div>
 <script src="config.js"></script>
 <script>
-const VERSION = '15';
+const VERSION = '16';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);

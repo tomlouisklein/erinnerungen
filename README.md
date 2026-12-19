@@ -12,8 +12,8 @@ This is a small project I made for my grandma. During my last visit, she mention
 ## Screens
 
 <p align="center">
-  <img src="screenshots/1_start.png" alt="Start: red, tap to record; purple Anhören button" width="200">
-  <img src="screenshots/2_aufnahme.png" alt="Recording: green, running time" width="200">
-  <img src="screenshots/3_anhoeren.png" alt="Anhören: list of recordings" width="200">
-  <img src="screenshots/4_gespeichert.png" alt="Saved" width="200">
+  <img src="screenshots/start.png" alt="Start: red, tap to record; Anhören button" width="200">
+  <img src="screenshots/aufnahme.png" alt="Recording: green, running time" width="200">
+  <img src="screenshots/anhoeren.png" alt="Anhören: list of recordings" width="200">
+  <img src="screenshots/gespeichert.png" alt="Saved" width="200">
 </p>
