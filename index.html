@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" data-state="idle">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -18,27 +18,27 @@
     touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   }
   #screen {
-    position: fixed; inset: 0; box-sizing: border-box; padding: 6vmin;
+    position: fixed; inset: 0; box-sizing: border-box;
+    padding: env(safe-area-inset-top) 4vw env(safe-area-inset-bottom);
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 5vmin; text-align: center;
+    gap: 4vh; text-align: center;
   }
-  .big  { font-size: 11vmin; font-weight: 800; line-height: 1.15; }
-  .mid  { font-size: 7vmin;  font-weight: 700; line-height: 1.2; }
-  .time { font-size: 22vmin; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
-  .dot  { width: 34vmin; height: 34vmin; border-radius: 50%; background: #fff; }
-  .check { font-size: 34vmin; font-weight: 800; line-height: 1; }
+  .b { display: flex; flex-direction: column; align-items: center; }
+  .l { width: max-content; white-space: nowrap; font-weight: 800; line-height: 1.08; font-variant-numeric: tabular-nums; }
 
-  /* Not recording: red. Recording: green. */
-  [data-state=idle] #screen, [data-state=wait] #screen { background: #C00000; color: #fff; }
-  [data-state=starting] #screen { background: #00C853; color: #000; }
-  [data-state=recording] #screen { background: #00C853; color: #000; animation: pulse 2.4s ease-in-out infinite; }
+  /* Colour on the root element, so it fills the whole screen incl. the edges.
+     Not recording: red. Recording: green. */
+  html { background: #C00000; }
+  [data-state=idle], [data-state=wait] { background: #C00000; color: #fff; }
+  [data-state=starting] { background: #00C853; color: #000; }
+  [data-state=recording] { background: #00C853; color: #000; animation: pulse 2.4s ease-in-out infinite; }
   @keyframes pulse { 50% { background: #00A040; } }
-  [data-state=saved] #screen  { background: #fff; color: #000; }
-  [data-state=denied] #screen { background: #000; color: #FFD600; }
+  [data-state=saved]  { background: #fff; color: #000; }
+  [data-state=denied] { background: #000; color: #FFD600; }
 
   /* Hidden list for Tom: tap the top-left corner 5 times. */
   #corner { position: fixed; top: 0; left: 0; width: 14vmin; height: 14vmin; z-index: 2; }
-  body:not([data-state=idle]) #corner { pointer-events: none; }
+  html:not([data-state=idle]) #corner { pointer-events: none; }
   #list { display: none; position: fixed; inset: 0; z-index: 3; overflow: auto; background: #111; color: #fff;
           padding: 4vmin; font-size: 22px; -webkit-user-select: text; user-select: text; }
   #list.open { display: block; }
@@ -47,12 +47,12 @@
   #list audio { display: block; width: 100%; margin-top: 8px; }
 </style>
 </head>
-<body data-state="idle">
+<body>
 <div id="screen"></div>
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '1';
+const VERSION = '2';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
@@ -71,26 +71,45 @@ let audioCtx = null, analyser = null, meterStream = null, buf = null;
 let wakeLock = null, idleSince = Date.now();
 
 // ---------- Screen ----------
+// Each screen is a list of blocks; each block is a list of lines.
+// h = largest font size as a share of the screen height. Lines in one block share one size.
 const SCREENS = {
-  idle:      () => '<div class="dot"></div><div class="big">Zum Aufnehmen<br>hier tippen</div>',
-  wait:      () => '<div class="big">Moment …</div>',
-  starting:  () => '<div class="big">Aufnahme<br>startet …</div>',
-  recording: () => '<div class="mid">Aufnahme läuft</div><div class="time" id="time">0:00</div>' +
-                   '<div class="mid">Zum Beenden<br>hier tippen</div>',
-  saved:     () => '<div class="check">✓</div><div class="big">Gespeichert</div>',
-  denied:    () => '<div class="big">Mikrofon ist aus</div><div class="mid">Bitte hier tippen</div>',
+  idle:      [[['👵', .36]], [['Zum Aufnehmen', .15], ['hier tippen', .15]]],
+  wait:      [[['Moment …', .20]]],
+  starting:  [[['Aufnahme', .20], ['startet …', .20]]],
+  recording: [[['Aufnahme läuft', .11]], [['0:00', .30, 'time']], [['Zum Beenden', .11], ['hier tippen', .11]]],
+  saved:     [[['✓', .34]], [['Gespeichert', .16]]],
+  denied:    [[['Mikrofon', .15], ['ist aus', .15]], [['Bitte hier', .12], ['tippen', .12]]],
 };
 function setState(s) {
   state = s;
-  document.body.dataset.state = s;
-  $('screen').innerHTML = SCREENS[s]();
+  document.documentElement.dataset.state = s;
+  $('screen').innerHTML = SCREENS[s].map(block => '<div class="b">' +
+    block.map(([text, h, id]) => `<div class="l" data-h="${h}"${id ? ` id="${id}"` : ''}>${text}</div>`).join('') +
+    '</div>').join('');
+  fit();
   if (s === 'idle') idleSince = Date.now();
 }
+// Make every line as big as the screen allows: fill the width, capped by its height share.
+function fit() {
+  const W = innerWidth * 0.92, H = innerHeight;
+  for (const block of document.querySelectorAll('#screen .b')) {
+    const lines = [...block.children];
+    lines.forEach(l => l.style.fontSize = '100px');
+    const size = Math.min(...lines.map(l => Math.min(100 * W / l.offsetWidth, H * l.dataset.h)));
+    lines.forEach(l => l.style.fontSize = Math.floor(size) + 'px');
+  }
+}
+addEventListener('resize', fit);
 function showTime() {
   const s = Math.floor((Date.now() - sessionStart) / 1000);
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = String(s % 60).padStart(2, '0');
   const el = $('time');
-  if (el) el.textContent = h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+  if (!el) return;
+  const text = h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+  const refit = text.length !== el.textContent.length;
+  el.textContent = text;
+  if (refit) fit();
 }
 
 // ---------- Storage (IndexedDB, on the iPad's disk) ----------
