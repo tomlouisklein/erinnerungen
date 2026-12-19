@@ -29,8 +29,7 @@
   /* Colour on the root element, so it fills the whole screen incl. the edges.
      Not recording: red. Recording: green. */
   html { background: #C00000; }
-  [data-state=idle], [data-state=wait] { background: #C00000; color: #fff; }
-  [data-state=starting] { background: #00C853; color: #000; }
+  [data-state=idle], [data-state=wait], [data-state=starting] { background: #C00000; color: #fff; }
   [data-state=recording] { background: #00C853; color: #000; animation: pulse 2.4s ease-in-out infinite; }
   @keyframes pulse { 50% { background: #00A040; } }
   [data-state=saved]  { background: #fff; color: #000; }
@@ -52,14 +51,14 @@
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '2';
+const VERSION = '3';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
 const SPLIT_MS   = (+P.get('split')   || 60 * 60) * 1000;  // new file every hour
 const SILENCE_MS = (+P.get('silence') || 10 * 60) * 1000;  // stop after 10 min of silence
 const MAX_MS     = (+P.get('max')     || 3 * 60 * 60) * 1000; // hard cap per session
-const SAVED_MS   = 5000;   // "Gespeichert" screen
+const SAVED_MS   = 2000;   // "Gespeichert" screen
 const LOCK_MS    = 2500;   // ignore taps right after a change (double taps)
 const CHUNK_MS   = 5000;   // write audio to disk every 5 s
 const SILENCE_DB = -50;    // below this counts as silence
