@@ -31,26 +31,24 @@
      Not recording: red. Recording: green. */
   html { background: #C00000; }
   [data-state=idle], [data-state=wait], [data-state=starting] { background: #C00000; color: #fff; }
-  /* Red page; anything below the page (the iPad home-bar strip) is blue like the button. */
-  [data-state=idle] { background: #0D47A1 linear-gradient(#C00000, #C00000) top / 100% 100% no-repeat; }
   [data-state=recording] { background: #00C853; color: #000; animation: pulse 2.4s ease-in-out infinite; }
   @keyframes pulse { 50% { background: #00A040; } }
   [data-state=saved]  { background: #fff; color: #000; }
   [data-state=denied] { background: #000; color: #FFD600; }
 
-  [data-state=hear] { background: #0D47A1; color: #fff; }
+  [data-state=hear] { background: #4A1D5C; color: #fff; }
 
-  /* Blue "Anhören" button under the red record area (only on the red screen). */
-  #listen { display: none; position: fixed; left: 0; right: 0; bottom: -80px; height: calc(24vh + 80px); z-index: 2;
-            box-sizing: border-box; border: 0; border-top: .8vh solid #fff; padding-bottom: 80px;
-            background: #0D47A1; color: #fff; font: 800 min(13vh, 15vw) -apple-system, sans-serif;
+  /* Aubergine "Anhören" button: a big rounded card on the red screen (only there). */
+  #listen { display: none; position: fixed; left: 5vw; right: 5vw; bottom: calc(4vh + env(safe-area-inset-bottom)); height: 20vh; z-index: 2;
+            box-sizing: border-box; border: 0; border-radius: 4vh; box-shadow: 0 1vh 2.5vh rgba(0,0,0,.35);
+            background: #4A1D5C; color: #fff; font: 800 min(11vh, 13vw) -apple-system, sans-serif;
             align-items: center; justify-content: center; gap: .35em; }
   [data-state=idle] #listen { display: flex; }
-  [data-state=idle] #screen { bottom: 24vh; }
+  [data-state=idle] #screen { bottom: calc(26vh + env(safe-area-inset-bottom)); }
   .tri { width: 0; height: 0; border-left: .75em solid currentColor; border-top: .45em solid transparent; border-bottom: .45em solid transparent; }
 
   /* Anhören screen: big list of her recordings, newest first. */
-  #hear { display: none; position: fixed; inset: 0; z-index: 3; flex-direction: column; background: #0D47A1; color: #fff; }
+  #hear { display: none; position: fixed; inset: 0; z-index: 3; flex-direction: column; background: #4A1D5C; color: #fff; }
   #hear.open { display: flex; }
   #back { flex: 0 0 20vh; box-sizing: border-box; border: 0; border-bottom: .8vh solid #fff; padding-top: env(safe-area-inset-top);
           background: #C00000; color: #fff; font: 800 min(10vh, 12vw) -apple-system, sans-serif; }
@@ -80,7 +78,7 @@
 <div id="list"></div>
 <script src="config.js"></script>
 <script>
-const VERSION = '14';
+const VERSION = '15';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
