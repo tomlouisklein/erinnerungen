@@ -36,6 +36,30 @@
   [data-state=saved]  { background: #fff; color: #000; }
   [data-state=denied] { background: #000; color: #FFD600; }
 
+  [data-state=hear] { background: #0D47A1; color: #fff; }
+
+  /* Blue "Anhören" button under the red record area (only on the red screen). */
+  #listen { display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 24vh; z-index: 2;
+            box-sizing: border-box; border: 0; border-top: .8vh solid #fff; padding-bottom: env(safe-area-inset-bottom);
+            background: #0D47A1; color: #fff; font: 800 min(13vh, 15vw) -apple-system, sans-serif;
+            align-items: center; justify-content: center; gap: .35em; }
+  [data-state=idle] #listen { display: flex; }
+  [data-state=idle] #screen { bottom: 24vh; }
+  .tri { width: 0; height: 0; border-left: .75em solid currentColor; border-top: .45em solid transparent; border-bottom: .45em solid transparent; }
+
+  /* Anhören screen: big list of her recordings, newest first. */
+  #hear { display: none; position: fixed; inset: 0; z-index: 3; flex-direction: column; background: #0D47A1; color: #fff; }
+  #hear.open { display: flex; }
+  #back { flex: 0 0 20vh; box-sizing: border-box; border: 0; border-bottom: .8vh solid #fff; padding-top: env(safe-area-inset-top);
+          background: #C00000; color: #fff; font: 800 min(10vh, 12vw) -apple-system, sans-serif; }
+  #rows { flex: 1; overflow-y: auto; padding-bottom: env(safe-area-inset-bottom); }
+  .row { display: block; width: 100%; box-sizing: border-box; border: 0; border-bottom: .5vh solid rgba(255,255,255,.35);
+         padding: 3vh 5vw; background: transparent; color: inherit; text-align: left;
+         font: 800 min(7vh, 8.5vw) -apple-system, sans-serif; line-height: 1.15; }
+  .row small { display: block; font-size: .72em; font-weight: 600; }
+  .row.playing { background: #00C853; color: #000; }
+  .empty { padding: 6vh 5vw; font: 800 min(7vh, 8.5vw) -apple-system, sans-serif; }
+
   /* Hidden list for Tom: tap the top-left corner 5 times. */
   #corner { position: fixed; top: 0; left: 0; width: 14vmin; height: 14vmin; z-index: 2; }
   html:not([data-state=idle]) #corner { pointer-events: none; }
@@ -49,10 +73,12 @@
 </head>
 <body>
 <div id="screen"></div>
+<button id="listen"><span class="tri"></span>Anhören</button>
+<div id="hear"><button id="back">👵 Aufnehmen</button><div id="rows"></div></div>
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '4';
+const VERSION = '5';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
@@ -80,6 +106,7 @@ const SCREENS = {
   recording: [[['Aufnahme läuft', .10]], [['0:00', .26, 'time']], [['<div class="sq"></div>', .17]],
               [['Zum Beenden', .10], ['tippen', .10]]],
   saved:     [[['✓', .34]], [['Gespeichert', .16]]],
+  hear:      [],
   denied:    [[['Mikrofon', .15], ['ist aus', .15]], [['Bitte', .12], ['tippen', .12]]],
 };
 function setState(s) {
@@ -93,7 +120,7 @@ function setState(s) {
 }
 // Make every line as big as the screen allows: fill the width, capped by its height share.
 function fit() {
-  const W = innerWidth * 0.92, H = innerHeight;
+  const W = innerWidth * 0.92, H = $('screen').clientHeight;
   for (const block of document.querySelectorAll('#screen .b')) {
     const lines = [...block.children];
     lines.forEach(l => l.style.fontSize = '100px');
@@ -170,9 +197,7 @@ function speak(text) {
   return new Promise(ok => {
     try {
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'de-DE'; u.rate = 0.9;
-      const de = speechSynthesis.getVoices().find(v => v.lang.startsWith('de'));
-      if (de) u.voice = de;
+      u.lang = 'de-DE'; u.rate = 0.9; // no explicit voice: iOS uses its default German voice
       u.onend = u.onerror = ok;
       speechSynthesis.speak(u);
     } catch (e) { ok(); }
@@ -297,6 +322,81 @@ $('corner').addEventListener('click', () => {
   const now = Date.now();
   cornerTaps = cornerTaps.filter(t => now - t < 3000).concat(now);
   if (cornerTaps.length >= 5 && state === 'idle') { cornerTaps = []; openList(); }
+});
+
+// ---------- Anhören: her recordings, newest first ----------
+const player = new Audio();
+let playing = null; // { f, row }
+const fmtDate = t => new Date(t).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
+const fmtTime = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr';
+function fmtLength(f) {
+  if (!f.end) return '';
+  const m = Math.max(1, Math.round((f.end - f.start) / 60000));
+  return ` · ${m} ${m === 1 ? 'Minute' : 'Minuten'}`;
+}
+function rowLabel(f, isPlaying) {
+  return isPlaying ? `■ ${fmtDate(f.start)}<small>Läuft – zum Stoppen tippen</small>`
+                   : `${fmtDate(f.start)}<small>${fmtTime(f.start)}${fmtLength(f)}</small>`;
+}
+// A tiny silent sound, played inside a tap so iOS allows playback later.
+const SILENCE_URL = (() => {
+  const b = new DataView(new ArrayBuffer(44 + 200));
+  [[0, 'RIFF'], [8, 'WAVE'], [12, 'fmt '], [36, 'data']].forEach(([o, t]) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0))));
+  b.setUint32(4, 236, true); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true);
+  b.setUint32(40, 200, true);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+})();
+
+async function openHear() {
+  player.src = SILENCE_URL; player.play().catch(() => {});
+  unlockAudio();
+  setState('hear');
+  const files = (await allFiles()).filter(f => f.done).sort((a, b) => b.start - a.start);
+  const rows = $('rows');
+  rows.innerHTML = files.length ? '' : '<div class="empty">Noch keine Aufnahmen</div>';
+  for (const f of files) {
+    const row = document.createElement('button');
+    row.className = 'row';
+    row.innerHTML = rowLabel(f, false);
+    row.onclick = () => togglePlay(f, row);
+    rows.appendChild(row);
+  }
+  rows.scrollTop = 0;
+  $('hear').classList.add('open');
+  speak(files.length ? 'Zum Anhören auf eine Aufnahme tippen' : 'Noch keine Aufnahmen');
+}
+function stopPlay() {
+  player.pause();
+  if (!playing) return;
+  playing.row.classList.remove('playing');
+  playing.row.innerHTML = rowLabel(playing.f, false);
+  URL.revokeObjectURL(player.src);
+  playing = null;
+}
+async function togglePlay(f, row) {
+  speechSynthesis.cancel();
+  const same = playing && playing.row === row;
+  stopPlay();
+  if (same) return;
+  playing = { f, row };
+  row.classList.add('playing');
+  row.innerHTML = rowLabel(f, true);
+  player.src = URL.createObjectURL(await fileBlob(f));
+  try { await player.play(); } catch (e) { stopPlay(); }
+}
+player.onended = stopPlay;
+$('listen').addEventListener('click', e => {
+  e.stopPropagation();
+  keepAwake();
+  if (state === 'idle' && Date.now() >= lockUntil) openHear();
+});
+$('back').addEventListener('click', () => {
+  stopPlay();
+  speechSynthesis.cancel();
+  $('hear').classList.remove('open');
+  setState('idle');
+  lockUntil = Date.now() + 1000;
 });
 
 // ---------- Hidden list (for Tom) ----------

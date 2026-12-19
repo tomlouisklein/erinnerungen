@@ -18,7 +18,10 @@ Web app on the Home Screen (Safari → Share → „Zum Home-Bildschirm"), serve
 - Recording: whole screen green, gently pulsing, „Aufnahme läuft", timer, „Tippen zum Beenden"
 - Saved: „Gespeichert ✓" for 3 seconds
 - Spoken: „Aufnahme gestartet" (before recording starts) / „Aufnahme gespeichert"
-- No playback, menus or delete button
+- Blue „Anhören" button under the red area opens a list of her recordings
+  (newest first, „21. Dezember 2025", time, length). Tap a row to play/stop;
+  red „👵 Aufnehmen" bar goes back. Same page, so no new microphone prompt.
+- No menus or delete button
 - Screen stays on (Wake Lock), locked into the app with Guided Access
 
 ## Recording behaviour
