@@ -78,8 +78,9 @@
 <div id="hear"><button id="back">👵 Aufnehmen</button><div id="rows"></div></div>
 <div id="corner"></div>
 <div id="list"></div>
+<script src="config.js"></script>
 <script>
-const VERSION = '13';
+const VERSION = '14';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
@@ -359,7 +360,7 @@ async function stop(reason) {
   releaseMic();
   setState('saved');
   speak('Aufnahme gespeichert');
-  setTimeout(() => setState('idle'), SAVED_MS);
+  setTimeout(() => { setState('idle'); setTimeout(sync, 2000); }, SAVED_MS);
 }
 
 // ---------- Input ----------
@@ -389,11 +390,15 @@ function fmtLength(f) {
   return ` · ${m} ${m === 1 ? 'Minute' : 'Minuten'}`;
 }
 const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+// Big line: the name Tom gave on the admin page, else the date.
 function rowLabel(f, isPlaying, note) {
-  if (note) return `${fmtDate(f.start)}<small>${note}</small>`;
-  if (!isPlaying) return `${fmtDate(f.start)}<small>${fmtTime(f.start)}${fmtLength(f)}</small>`;
+  const big = f.title ? esc(f.title) : fmtDate(f.start);
+  const when = (f.title ? fmtDate(f.start) + ', ' : '') + fmtTime(f.start);
+  if (note) return `${big}<small>${note}</small>`;
+  if (!isPlaying) return `${big}<small>${when}${fmtLength(f)}</small>`;
   const t = player.currentTime || 0;
-  return `■ ${fmtDate(f.start)}<small>Läuft ${clock(t)} – zum Stoppen tippen</small>`;
+  return `■ ${big}<small>Läuft ${clock(t)} – zum Stoppen tippen</small>`;
 }
 // A tiny silent sound, played inside a tap so iOS allows playback later.
 const SILENCE_URL = (() => {
@@ -477,7 +482,8 @@ $('back').addEventListener('click', () => {
 async function openList() {
   const files = (await allFiles()).sort((a, b) => b.start - a.start);
   const el = $('list');
-  el.innerHTML = `<button id="close">Schließen</button> Version ${VERSION} · ${files.length} Aufnahmen`;
+  el.innerHTML = `<button id="close">Schließen</button> Version ${VERSION} · ${files.length} Aufnahmen · ` +
+    `Sync: ${window.ERINNERUNGEN_KEY ? (localStorage.getItem('lastSync') || 'noch nie') : 'kein Schlüssel'}`;
   for (const f of files) {
     const mins = f.end ? Math.round((f.end - f.start) / 1000) + ' s' : '? s';
     const range = IDBKeyRange.bound([f.id, 0], [f.id, Infinity]);
@@ -485,7 +491,8 @@ async function openList() {
     const kb = Math.round(chunks.reduce((n, c) => n + (c.data ? c.data.byteLength : c.blob.size), 0) / 1024);
     const row = document.createElement('div');
     row.className = 'item';
-    row.innerHTML = `${f.name} · ${mins} · ${chunks.length} Blöcke · ${kb} KB<br>` +
+    row.innerHTML = `${f.name} · ${mins} · ${chunks.length} Blöcke · ${kb} KB · ${f.uploaded ? 'hochgeladen ✓' : 'nicht hochgeladen'}` +
+                    (f.title ? ` · „${esc(f.title)}“` : '') + '<br>' +
                     '<button class="play">Abspielen</button><button class="share">Teilen</button>';
     row.querySelector('.play').onclick = async () => {
       const a = document.createElement('audio');
@@ -505,6 +512,52 @@ async function openList() {
   $('close').onclick = () => { el.classList.remove('open'); el.innerHTML = ''; idleSince = Date.now(); };
   el.classList.add('open');
 }
+
+// ---------- Sync with the server ----------
+// Uploads every finished recording (the server keeps the main copy), then follows Tom's changes
+// from the admin page: names he gives show up in Anhören, recordings he deletes leave the iPad.
+// The key comes from config.js, which exists only on the server (not in the public repo).
+const KEY = window.ERINNERUNGEN_KEY;
+let syncing = false;
+async function removeLocal(f) {
+  const t = (await db()).transaction(['files', 'chunks'], 'readwrite');
+  t.objectStore('chunks').delete(IDBKeyRange.bound([f.id, 0], [f.id, Infinity]));
+  t.objectStore('files').delete(f.id);
+  return new Promise((ok, err) => { t.oncomplete = ok; t.onerror = t.onabort = () => err(t.error); });
+}
+async function sync() {
+  if (!KEY || syncing || state !== 'idle' || !navigator.onLine) return;
+  syncing = true;
+  try {
+    for (const f of await allFiles()) {
+      if (!f.done || f.uploaded) continue;
+      if (state !== 'idle') return; // she started recording: continue later
+      const blob = await fileBlob(f);
+      if (!blob.size) { f.uploaded = true; await put('files', f); log('Leer, nicht hochgeladen: ' + f.name); continue; }
+      const q = new URLSearchParams({ id: f.id, name: f.name, mime: f.mime, start: f.start, end: f.end || '' });
+      const r = await fetch('api/upload?' + q, { method: 'PUT', headers: { 'X-Key': KEY }, body: blob });
+      if (!r.ok) { log('Hochladen fehlgeschlagen: ' + f.name + ' ' + r.status); return; }
+      f.uploaded = true;
+      await put('files', f);
+      log(`Hochgeladen: ${f.name}, ${Math.round(blob.size / 1024)} KB`);
+    }
+    const r = await fetch('api/state', { headers: { 'X-Key': KEY }, cache: 'no-store' });
+    if (!r.ok) { log('Sync-Status fehlgeschlagen: ' + r.status); return; }
+    const s = await r.json();
+    const deleted = new Set(s.deleted);
+    for (const f of await allFiles()) {
+      // Only drop a recording the server has; a deleted one sits in the server's trash.
+      if (f.uploaded && deleted.has(f.id)) { await removeLocal(f); log('Gelöscht (Admin): ' + f.name); continue; }
+      const title = s.titles[f.id] || '';
+      if ((f.title || '') !== title) { f.title = title; await put('files', f); }
+    }
+    localStorage.setItem('lastSync', new Date().toLocaleString('de-DE'));
+  } catch (e) {
+    log('Sync-Fehler: ' + e.name + ' ' + e.message);
+  } finally { syncing = false; }
+}
+setInterval(sync, 5 * 60 * 1000);
+addEventListener('online', sync);
 
 // ---------- Keep running ----------
 async function keepAwake() {
@@ -535,6 +588,7 @@ recoverUnfinished();
 setAudioMode('playback');
 keepAwake();
 setState('idle');
+setTimeout(sync, 5000);
 </script>
 </body>
 </html>

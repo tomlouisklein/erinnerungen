@@ -56,8 +56,11 @@ later.
   A new file starts every 60 minutes without a gap. Recording stops by itself
   after about 10 minutes of silence (hard cap 3 h) and is saved when interrupted.
 - Storage: saved on the iPad first (IndexedDB, kept as a backup), then uploaded
-  to a small private server, retrying until it succeeds. The family downloads the
-  files from a password-protected page.
+  to a small private server (`server/`), retrying until it succeeds.
+- Admin page (password-protected) for the family: listen, download, give a
+  recording a name, or delete it. Names show up in her Anhören list; deleted
+  recordings move to the server's trash and leave the iPad on the next sync.
+- The upload key lives only on the server (`config.js`, not in this repo).
 
 **Known limitation:** Home Screen web apps ask for microphone permission again
 after each relaunch (WebKit bug 327237). Guided Access keeps the app running,
