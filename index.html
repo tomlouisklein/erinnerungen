@@ -31,9 +31,8 @@
      Not recording: red. Recording: green. */
   html { background: #C00000; }
   [data-state=idle], [data-state=wait], [data-state=starting] { background: #C00000; color: #fff; }
-  /* Red screen with the blue button: paint blue below the red half, so the strip under the
-     button (iPad home-bar area, outside the page) is blue, not red. */
-  [data-state=idle] { background: #0D47A1 linear-gradient(#C00000, #C00000) top / 100% 50% no-repeat; }
+  /* Red page; anything below the page (the iPad home-bar strip) is blue like the button. */
+  [data-state=idle] { background: #0D47A1 linear-gradient(#C00000, #C00000) top / 100% 100% no-repeat; }
   [data-state=recording] { background: #00C853; color: #000; animation: pulse 2.4s ease-in-out infinite; }
   @keyframes pulse { 50% { background: #00A040; } }
   [data-state=saved]  { background: #fff; color: #000; }
@@ -42,8 +41,8 @@
   [data-state=hear] { background: #0D47A1; color: #fff; }
 
   /* Blue "Anhören" button under the red record area (only on the red screen). */
-  #listen { display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 24vh; z-index: 2;
-            box-sizing: border-box; border: 0; border-top: .8vh solid #fff; padding-bottom: env(safe-area-inset-bottom);
+  #listen { display: none; position: fixed; left: 0; right: 0; bottom: -80px; height: calc(24vh + 80px); z-index: 2;
+            box-sizing: border-box; border: 0; border-top: .8vh solid #fff; padding-bottom: 80px;
             background: #0D47A1; color: #fff; font: 800 min(13vh, 15vw) -apple-system, sans-serif;
             align-items: center; justify-content: center; gap: .35em; }
   [data-state=idle] #listen { display: flex; }
@@ -80,7 +79,7 @@
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '12';
+const VERSION = '13';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
