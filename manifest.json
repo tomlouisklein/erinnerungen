@@ -1,0 +1,10 @@
+{
+  "name": "Erinnerungen",
+  "short_name": "Erinnerungen",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#C00000",
+  "theme_color": "#C00000",
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }]
+}

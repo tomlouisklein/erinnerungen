@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Erinnerungen">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<title>Erinnerungen</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    font-family: -apple-system, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  #screen {
+    position: fixed; inset: 0; box-sizing: border-box; padding: 6vmin;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 5vmin; text-align: center;
+  }
+  .big  { font-size: 11vmin; font-weight: 800; line-height: 1.15; }
+  .mid  { font-size: 7vmin;  font-weight: 700; line-height: 1.2; }
+  .time { font-size: 22vmin; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+  .dot  { width: 34vmin; height: 34vmin; border-radius: 50%; background: #fff; }
+  .check { font-size: 34vmin; font-weight: 800; line-height: 1; }
+
+  /* Not recording: red. Recording: green. */
+  [data-state=idle] #screen, [data-state=wait] #screen { background: #C00000; color: #fff; }
+  [data-state=starting] #screen { background: #00C853; color: #000; }
+  [data-state=recording] #screen { background: #00C853; color: #000; animation: pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { background: #00A040; } }
+  [data-state=saved] #screen  { background: #fff; color: #000; }
+  [data-state=denied] #screen { background: #000; color: #FFD600; }
+
+  /* Hidden list for Tom: tap the top-left corner 5 times. */
+  #corner { position: fixed; top: 0; left: 0; width: 14vmin; height: 14vmin; z-index: 2; }
+  body:not([data-state=idle]) #corner { pointer-events: none; }
+  #list { display: none; position: fixed; inset: 0; z-index: 3; overflow: auto; background: #111; color: #fff;
+          padding: 4vmin; font-size: 22px; -webkit-user-select: text; user-select: text; }
+  #list.open { display: block; }
+  #list button { font-size: 22px; padding: 10px 18px; margin: 4px 8px 4px 0; }
+  #list .item { padding: 14px 0; border-bottom: 1px solid #333; }
+  #list audio { display: block; width: 100%; margin-top: 8px; }
+</style>
+</head>
+<body data-state="idle">
+<div id="screen"></div>
+<div id="corner"></div>
+<div id="list"></div>
+<script>
+const VERSION = '1';
+
+// Timings. URL parameters (seconds) only shorten them for testing in a browser.
+const P = new URLSearchParams(location.search);
+const SPLIT_MS   = (+P.get('split')   || 60 * 60) * 1000;  // new file every hour
+const SILENCE_MS = (+P.get('silence') || 10 * 60) * 1000;  // stop after 10 min of silence
+const MAX_MS     = (+P.get('max')     || 3 * 60 * 60) * 1000; // hard cap per session
+const SAVED_MS   = 5000;   // "Gespeichert" screen
+const LOCK_MS    = 2500;   // ignore taps right after a change (double taps)
+const CHUNK_MS   = 5000;   // write audio to disk every 5 s
+const SILENCE_DB = -50;    // below this counts as silence
+
+const $ = id => document.getElementById(id);
+let state = 'idle', stream = null, cur = null, splitting = false;
+let sessionStart = 0, fileStart = 0, lastSound = 0, tick = null, lockUntil = 0;
+let audioCtx = null, analyser = null, meterStream = null, buf = null;
+let wakeLock = null, idleSince = Date.now();
+
+// ---------- Screen ----------
+const SCREENS = {
+  idle:      () => '<div class="dot"></div><div class="big">Zum Aufnehmen<br>hier tippen</div>',
+  wait:      () => '<div class="big">Moment …</div>',
+  starting:  () => '<div class="big">Aufnahme<br>startet …</div>',
+  recording: () => '<div class="mid">Aufnahme läuft</div><div class="time" id="time">0:00</div>' +
+                   '<div class="mid">Zum Beenden<br>hier tippen</div>',
+  saved:     () => '<div class="check">✓</div><div class="big">Gespeichert</div>',
+  denied:    () => '<div class="big">Mikrofon ist aus</div><div class="mid">Bitte hier tippen</div>',
+};
+function setState(s) {
+  state = s;
+  document.body.dataset.state = s;
+  $('screen').innerHTML = SCREENS[s]();
+  if (s === 'idle') idleSince = Date.now();
+}
+function showTime() {
+  const s = Math.floor((Date.now() - sessionStart) / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = String(s % 60).padStart(2, '0');
+  const el = $('time');
+  if (el) el.textContent = h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+// ---------- Storage (IndexedDB, on the iPad's disk) ----------
+// files:  { id, name, mime, start, end, done, uploaded }
+// chunks: { file, seq, blob }  -- written every few seconds while recording
+let dbp;
+function db() {
+  return dbp ||= new Promise((ok, err) => {
+    const r = indexedDB.open('erinnerungen', 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore('files', { keyPath: 'id' });
+      r.result.createObjectStore('chunks', { keyPath: ['file', 'seq'] });
+    };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => err(r.error);
+  });
+}
+const asPromise = r => new Promise((ok, err) => { r.onsuccess = () => ok(r.result); r.onerror = () => err(r.error); });
+async function put(store, value) {
+  const t = (await db()).transaction(store, 'readwrite');
+  t.objectStore(store).put(value);
+  return new Promise((ok, err) => { t.oncomplete = ok; t.onerror = t.onabort = () => err(t.error); });
+}
+async function allFiles() {
+  return asPromise((await db()).transaction('files').objectStore('files').getAll());
+}
+async function fileBlob(f) {
+  const range = IDBKeyRange.bound([f.id, 0], [f.id, Infinity]);
+  const chunks = await asPromise((await db()).transaction('chunks').objectStore('chunks').getAll(range));
+  return new Blob(chunks.map(c => c.blob), { type: f.mime });
+}
+function fileName(f) {
+  const d = new Date(f.start), p = n => String(n).padStart(2, '0');
+  const ext = f.mime.includes('mp4') ? 'm4a' : f.mime.includes('webm') ? 'webm' : 'audio';
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.${ext}`;
+}
+// A recording cut off by a crash or a closed app: its chunks are on disk, mark it finished.
+async function recoverUnfinished() {
+  for (const f of await allFiles()) if (!f.done) { f.done = true; f.end = f.end || null; await put('files', f); }
+}
+
+// ---------- Audio ----------
+async function getMic() {
+  if (stream && stream.getAudioTracks().some(t => t.readyState === 'live')) return stream;
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+  });
+  stream.getAudioTracks()[0].onended = () => { if (state === 'recording') stop(); };
+  return stream;
+}
+// Must run inside the tap: iOS only allows sound after a user gesture.
+function unlockAudio() {
+  try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch (e) {}
+  try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) {}
+}
+function speak(text) {
+  return new Promise(ok => {
+    try {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'de-DE'; u.rate = 0.9;
+      const de = speechSynthesis.getVoices().find(v => v.lang.startsWith('de'));
+      if (de) u.voice = de;
+      u.onend = u.onerror = ok;
+      speechSynthesis.speak(u);
+    } catch (e) { ok(); }
+    setTimeout(ok, 4000); // never hang if speech fails
+  });
+}
+function setupMeter() {
+  if (meterStream === stream || !audioCtx) return;
+  try {
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 2048;
+    buf = new Float32Array(analyser.fftSize);
+    audioCtx.createMediaStreamSource(stream).connect(analyser);
+    meterStream = stream;
+  } catch (e) { analyser = null; }
+}
+function heardSound() {
+  // If the meter is unavailable, assume sound: never auto-stop by mistake.
+  if (!analyser || audioCtx.state !== 'running') return true;
+  analyser.getFloatTimeDomainData(buf);
+  let sum = 0;
+  for (const v of buf) sum += v * v;
+  return 10 * Math.log10(sum / buf.length + 1e-12) > SILENCE_DB;
+}
+
+// ---------- Recording ----------
+async function newFile() {
+  const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported(m));
+  const recorder = new MediaRecorder(stream, { ...(mime && { mimeType: mime }), audioBitsPerSecond: 64000 });
+  const f = { id: Date.now(), start: Date.now(), done: false, uploaded: false };
+  const writes = [];
+  let seq = 0;
+  recorder.ondataavailable = e => {
+    if (e.data && e.data.size) writes.push(put('chunks', { file: f.id, seq: seq++, blob: e.data }));
+  };
+  recorder.start(CHUNK_MS);
+  f.mime = recorder.mimeType || mime || 'audio/mp4';
+  f.name = fileName(f);
+  await put('files', f);
+  cur = { f, recorder, writes };
+  fileStart = Date.now();
+}
+function finishFile(c) {
+  return new Promise(ok => {
+    c.recorder.onstop = async () => {
+      try {
+        await Promise.all(c.writes);
+        c.f.end = Date.now(); c.f.done = true;
+        await put('files', c.f);
+      } catch (e) {}
+      ok();
+    };
+    try { c.recorder.stop(); } catch (e) { c.recorder.onstop(); }
+  });
+}
+async function split() {
+  splitting = true;
+  try {
+    const old = cur;
+    const finished = finishFile(old);
+    await newFile();
+    await finished;
+  } finally { splitting = false; }
+}
+
+async function start() {
+  setState('wait');
+  lockUntil = Date.now() + LOCK_MS;
+  unlockAudio();
+  try {
+    await getMic();
+  } catch (e) {
+    setState('denied');
+    return;
+  }
+  setState('starting');
+  await speak('Aufnahme gestartet');
+  if (document.hidden) { setState('idle'); return; }
+  setupMeter();
+  try {
+    await newFile();
+  } catch (e) {
+    setState('denied');
+    return;
+  }
+  sessionStart = lastSound = Date.now();
+  setState('recording');
+  lockUntil = Date.now() + LOCK_MS;
+  tick = setInterval(onTick, 500);
+}
+function onTick() {
+  const now = Date.now();
+  if (heardSound()) lastSound = now;
+  if (now - lastSound > SILENCE_MS || now - sessionStart > MAX_MS) { stop(); return; }
+  if (now - fileStart >= SPLIT_MS && !splitting) split();
+  showTime();
+}
+async function stop() {
+  if (state !== 'recording') return;
+  state = 'saving';
+  clearInterval(tick);
+  lockUntil = Date.now() + SAVED_MS + 500;
+  while (splitting) await new Promise(r => setTimeout(r, 50));
+  const c = cur; cur = null;
+  if (c) await finishFile(c);
+  setState('saved');
+  speak('Aufnahme gespeichert');
+  setTimeout(() => setState('idle'), SAVED_MS);
+}
+
+// ---------- Input ----------
+$('screen').addEventListener('click', () => {
+  keepAwake();
+  if (Date.now() < lockUntil) return;
+  if (state === 'idle') start();
+  else if (state === 'recording') stop();
+  else if (state === 'denied') location.reload(); // a fresh launch asks for the microphone again
+});
+
+let cornerTaps = [];
+$('corner').addEventListener('click', () => {
+  const now = Date.now();
+  cornerTaps = cornerTaps.filter(t => now - t < 3000).concat(now);
+  if (cornerTaps.length >= 5 && state === 'idle') { cornerTaps = []; openList(); }
+});
+
+// ---------- Hidden list (for Tom) ----------
+async function openList() {
+  const files = (await allFiles()).sort((a, b) => b.start - a.start);
+  const el = $('list');
+  el.innerHTML = `<button id="close">Schließen</button> Version ${VERSION} · ${files.length} Aufnahmen`;
+  for (const f of files) {
+    const mins = f.end ? Math.round((f.end - f.start) / 60000) + ' min' : '? min';
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = `${f.name} · ${mins} · ${f.uploaded ? 'hochgeladen' : 'nur auf dem iPad'}<br>` +
+                    '<button class="play">Abspielen</button><button class="share">Teilen</button>';
+    row.querySelector('.play').onclick = async () => {
+      const a = document.createElement('audio');
+      a.controls = true; a.src = URL.createObjectURL(await fileBlob(f));
+      row.appendChild(a); a.play();
+    };
+    row.querySelector('.share').onclick = async () => {
+      const file = new File([await fileBlob(f)], f.name, { type: f.mime });
+      try { await navigator.share({ files: [file] }); } catch (e) {}
+    };
+    el.appendChild(row);
+  }
+  $('close').onclick = () => { el.classList.remove('open'); el.innerHTML = ''; idleSince = Date.now(); };
+  el.classList.add('open');
+}
+
+// ---------- Keep running ----------
+async function keepAwake() {
+  try {
+    if (document.visibilityState === 'visible' && (!wakeLock || wakeLock.released))
+      wakeLock = await navigator.wakeLock.request('screen');
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') keepAwake();
+  else if (state === 'recording') stop(); // app left during a recording: save it
+});
+
+// Updates: reload only when idle for 10 minutes (after a reload the microphone is asked for again).
+setInterval(async () => {
+  if (state !== 'idle' || $('list').classList.contains('open') || Date.now() - idleSince < 10 * 60 * 1000) return;
+  try {
+    const v = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();
+    if (v && v !== VERSION) location.reload();
+  } catch (e) {}
+}, 15 * 60 * 1000);
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+navigator.storage?.persist?.();
+recoverUnfinished();
+keepAwake();
+setState('idle');
+</script>
+</body>
+</html>
