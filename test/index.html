@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mikrofontest">
+<link rel="manifest" href="manifest.json">
+<title>Mikrofontest</title>
+<style>
+  body { margin: 0; font: 28px -apple-system, sans-serif; background: #111; color: #fff; }
+  #btn { display: block; width: 100%; height: 55vh; border: 0; font-size: 64px; font-weight: bold;
+         background: #333; color: #fff; }
+  #btn.rec { background: #0a0; }
+  #info { padding: 16px; }
+  audio { width: 100%; margin: 12px 0; }
+  #log { font: 18px ui-monospace, monospace; white-space: pre-wrap; color: #aaa; }
+</style>
+</head>
+<body>
+<button id="btn">Tippen: 5 s aufnehmen</button>
+<div id="info">
+  <div id="status"></div>
+  <audio id="player" controls></audio>
+  <div id="log"></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const t0 = new Date().toLocaleTimeString('de-DE');
+let stream = null, busy = false;
+
+function log(msg) {
+  $('log').textContent = new Date().toLocaleTimeString('de-DE') + '  ' + msg + '\n' + $('log').textContent;
+}
+
+// IndexedDB: tests whether recordings survive app restarts.
+function db() {
+  return new Promise((ok, err) => {
+    const r = indexedDB.open('mikrofontest', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('clips', { autoIncrement: true });
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => err(r.error);
+  });
+}
+async function saveClip(blob) {
+  const d = await db();
+  await new Promise((ok, err) => {
+    const tx = d.transaction('clips', 'readwrite');
+    tx.objectStore('clips').add({ blob, at: new Date().toISOString() });
+    tx.oncomplete = ok; tx.onerror = () => err(tx.error);
+  });
+}
+async function countClips() {
+  const d = await db();
+  return new Promise(ok => {
+    const r = d.transaction('clips').objectStore('clips').count();
+    r.onsuccess = () => ok(r.result);
+  });
+}
+
+async function status() {
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  let perm = '?';
+  try { perm = (await navigator.permissions.query({ name: 'microphone' })).state; } catch (e) {}
+  const live = stream && stream.getAudioTracks()[0]?.readyState === 'live';
+  let persisted = '?';
+  try { persisted = await navigator.storage.persisted(); } catch (e) {}
+  $('status').innerHTML =
+    'App gestartet: ' + t0 + '<br>' +
+    'Home-Screen-App: ' + (standalone ? 'JA' : 'nein (Safari)') + '<br>' +
+    'Mikrofon-Erlaubnis: ' + perm + '<br>' +
+    'Mikrofon offen: ' + (live ? 'ja' : 'nein') + '<br>' +
+    'Gespeicherte Aufnahmen: ' + (await countClips()) + ' (persistent: ' + persisted + ')';
+}
+
+function speak(text) {
+  return new Promise(ok => {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'de-DE'; u.rate = 0.9;
+    u.onend = ok; u.onerror = ok;
+    speechSynthesis.speak(u);
+    setTimeout(ok, 4000); // never hang if speech fails
+  });
+}
+
+async function getMic() {
+  if (stream && stream.getAudioTracks()[0]?.readyState === 'live') return stream;
+  log('Mikrofon wird angefragt …');
+  stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  stream.getAudioTracks()[0].onended = () => { log('Mikrofon-Track beendet'); status(); };
+  log('Mikrofon offen');
+  return stream;
+}
+
+async function record() {
+  if (busy) return;
+  busy = true;
+  try {
+    await getMic();
+    await speak('Aufnahme gestartet');
+    const rec = new MediaRecorder(stream);
+    const chunks = [];
+    rec.ondataavailable = e => chunks.push(e.data);
+    const done = new Promise(ok => rec.onstop = ok);
+    rec.start();
+    $('btn').classList.add('rec');
+    for (let s = 5; s > 0; s--) { $('btn').textContent = 'Aufnahme … ' + s; await new Promise(r => setTimeout(r, 1000)); }
+    rec.stop();
+    await done;
+    const blob = new Blob(chunks, { type: rec.mimeType });
+    await saveClip(blob);
+    $('player').src = URL.createObjectURL(blob);
+    log('Gespeichert: ' + Math.round(blob.size / 1024) + ' KB, ' + rec.mimeType);
+    await speak('Aufnahme gespeichert');
+  } catch (e) {
+    log('FEHLER: ' + e.name + ' ' + e.message);
+  }
+  $('btn').classList.remove('rec');
+  $('btn').textContent = 'Tippen: 5 s aufnehmen';
+  busy = false;
+  status();
+}
+
+$('btn').onclick = record;
+document.addEventListener('visibilitychange', () => { log('Sichtbarkeit: ' + document.visibilityState); status(); });
+navigator.storage?.persist?.().then(p => log('persist(): ' + p));
+log('Seite geladen');
+status();
+</script>
+</body>
+</html>
