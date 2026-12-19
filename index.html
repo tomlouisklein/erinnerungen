@@ -31,6 +31,9 @@
      Not recording: red. Recording: green. */
   html { background: #C00000; }
   [data-state=idle], [data-state=wait], [data-state=starting] { background: #C00000; color: #fff; }
+  /* Red screen with the blue button: paint blue below the red half, so the strip under the
+     button (iPad home-bar area, outside the page) is blue, not red. */
+  [data-state=idle] { background: #0D47A1 linear-gradient(#C00000, #C00000) top / 100% 50% no-repeat; }
   [data-state=recording] { background: #00C853; color: #000; animation: pulse 2.4s ease-in-out infinite; }
   @keyframes pulse { 50% { background: #00A040; } }
   [data-state=saved]  { background: #fff; color: #000; }
@@ -77,7 +80,7 @@
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '11';
+const VERSION = '12';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
