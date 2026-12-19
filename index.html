@@ -77,7 +77,7 @@
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '10';
+const VERSION = '11';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
@@ -190,8 +190,18 @@ async function recoverUnfinished() {
 }
 
 // ---------- Audio ----------
+// The microphone is open only while recording. While it is open, iPadOS switches audio to a
+// quiet "call mode", so clips and playback would be much quieter.
+function setAudioMode(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {}
+}
+function releaseMic() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; log('Mikrofon geschlossen'); }
+  setAudioMode('playback');
+}
 async function getMic() {
   if (stream && stream.getAudioTracks().some(t => t.readyState === 'live')) return stream;
+  setAudioMode('play-and-record');
   stream = await navigator.mediaDevices.getUserMedia({
     // iPad voice processing on: it includes the automatic volume boost. Without it the
     // raw microphone records about 40 dB too quietly.
@@ -302,19 +312,19 @@ async function split() {
 }
 
 async function start() {
-  setState('wait');
+  setState('starting');
   lockUntil = Date.now() + LOCK_MS;
   unlockAudio();
+  await speak('Aufnahme gestartet'); // before the microphone opens: full volume
+  if (document.hidden) { setState('idle'); return; }
   try {
     await getMic();
   } catch (e) {
     log('Mikrofon verweigert: ' + e.name + ' ' + e.message);
+    releaseMic();
     setState('denied');
     return;
   }
-  setState('starting');
-  await speak('Aufnahme gestartet');
-  if (document.hidden) { setState('idle'); return; }
   setupMeter();
   try {
     await newFile();
@@ -344,6 +354,7 @@ async function stop(reason) {
   while (splitting) await new Promise(r => setTimeout(r, 50));
   const c = cur; cur = null;
   if (c) await finishFile(c);
+  releaseMic();
   setState('saved');
   speak('Aufnahme gespeichert');
   setTimeout(() => setState('idle'), SAVED_MS);
@@ -393,6 +404,7 @@ const SILENCE_URL = (() => {
 })();
 
 async function openHear() {
+  releaseMic();
   player.src = SILENCE_URL; player.play().catch(() => {});
   unlockAudio();
   setState('hear');
@@ -518,6 +530,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 navigator.storage?.persist?.();
 log(`App gestartet, Version ${VERSION}, ${navigator.standalone ? 'Home-Bildschirm' : 'Safari'}`);
 recoverUnfinished();
+setAudioMode('playback');
 keepAwake();
 setState('idle');
 </script>
