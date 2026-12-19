@@ -21,9 +21,10 @@
     position: fixed; inset: 0; box-sizing: border-box;
     padding: env(safe-area-inset-top) 4vw env(safe-area-inset-bottom);
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 4vh; text-align: center;
+    gap: 3vh; text-align: center;
   }
   .b { display: flex; flex-direction: column; align-items: center; }
+  .sq { width: 1em; height: 1em; border-radius: .08em; background: currentColor; }
   .l { width: max-content; white-space: nowrap; font-weight: 800; line-height: 1.08; font-variant-numeric: tabular-nums; }
 
   /* Colour on the root element, so it fills the whole screen incl. the edges.
@@ -51,14 +52,14 @@
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '3';
+const VERSION = '4';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
 const SPLIT_MS   = (+P.get('split')   || 60 * 60) * 1000;  // new file every hour
 const SILENCE_MS = (+P.get('silence') || 10 * 60) * 1000;  // stop after 10 min of silence
 const MAX_MS     = (+P.get('max')     || 3 * 60 * 60) * 1000; // hard cap per session
-const SAVED_MS   = 2000;   // "Gespeichert" screen
+const SAVED_MS   = 3000;   // "Gespeichert" screen
 const LOCK_MS    = 2500;   // ignore taps right after a change (double taps)
 const CHUNK_MS   = 5000;   // write audio to disk every 5 s
 const SILENCE_DB = -50;    // below this counts as silence
@@ -73,12 +74,13 @@ let wakeLock = null, idleSince = Date.now();
 // Each screen is a list of blocks; each block is a list of lines.
 // h = largest font size as a share of the screen height. Lines in one block share one size.
 const SCREENS = {
-  idle:      [[['👵', .36]], [['Zum Aufnehmen', .15], ['hier tippen', .15]]],
+  idle:      [[['👵', .36]], [['Zum Aufnehmen', .15], ['tippen', .15]]],
   wait:      [[['Moment …', .20]]],
   starting:  [[['Aufnahme', .20], ['startet …', .20]]],
-  recording: [[['Aufnahme läuft', .11]], [['0:00', .30, 'time']], [['Zum Beenden', .11], ['hier tippen', .11]]],
+  recording: [[['Aufnahme läuft', .10]], [['0:00', .26, 'time']], [['<div class="sq"></div>', .17]],
+              [['Zum Beenden', .10], ['tippen', .10]]],
   saved:     [[['✓', .34]], [['Gespeichert', .16]]],
-  denied:    [[['Mikrofon', .15], ['ist aus', .15]], [['Bitte hier', .12], ['tippen', .12]]],
+  denied:    [[['Mikrofon', .15], ['ist aus', .15]], [['Bitte', .12], ['tippen', .12]]],
 };
 function setState(s) {
   state = s;

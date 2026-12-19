@@ -16,7 +16,7 @@ Web app on the Home Screen (Safari → Share → „Zum Home-Bildschirm"), serve
 - The whole screen is one button: tap anywhere to start or stop.
 - Not recording (also while starting): red screen, 👵, „Zum Aufnehmen hier tippen"
 - Recording: whole screen green, gently pulsing, „Aufnahme läuft", timer, „Tippen zum Beenden"
-- Saved: „Gespeichert ✓" for 2 seconds
+- Saved: „Gespeichert ✓" for 3 seconds
 - Spoken: „Aufnahme gestartet" (before recording starts) / „Aufnahme gespeichert"
 - No playback, menus or delete button
 - Screen stays on (Wake Lock), locked into the app with Guided Access
