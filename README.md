@@ -15,7 +15,7 @@ This is a small project I made for my grandma. During my last visit, she mention
   <img src="screenshots/gespeichert.png" alt="Saved screen" width="200">
 </p>
 
-## What it does
+## How it Works
 
 - Single-file web app (`index.html`) with offline caching (`sw.js`), installed on the iPad via Safari's "Add to Home Screen".
 - Full-screen tap to start and stop recording, with high-contrast colors (red when idle, green while recording) and large text.
@@ -32,7 +32,6 @@ You are welcome to use this for your loved ones. This is how I set it up.
 1. Host the static files (`index.html`, `manifest.json`, `sw.js`, `icon.png`, `version.txt`, `sounds/`) on a web server over HTTPS in an `erinnerungen/` folder.
 2. Open the page in Safari on the iPad and tap **Share → Add to Home Screen**.
 3. Open it from the home screen and allow microphone access. (iPadOS may ask again after a reboot or page reload.)
-4. Optionally turn on **Guided Access** in iPadOS settings to keep the iPad locked to this app.
 
 The UI and audio prompts are in German. To adapt it:
 
