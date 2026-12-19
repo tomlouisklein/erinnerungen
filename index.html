@@ -77,7 +77,7 @@
 <div id="corner"></div>
 <div id="list"></div>
 <script>
-const VERSION = '7';
+const VERSION = '8';
 
 // Timings. URL parameters (seconds) only shorten them for testing in a browser.
 const P = new URLSearchParams(location.search);
@@ -197,7 +197,7 @@ function unlockAudio() {
 const CLIPS = {
   'Aufnahme gestartet': 'sounds/aufnahme_gestartet.m4a',
   'Aufnahme gespeichert': 'sounds/aufnahme_gespeichert.m4a',
-  'Zum Anhören auf eine Aufnahme tippen': 'sounds/zum_anhoeren_auf_eine_aufnahme_tippen.m4a',
+  'Zum Anhören auf eine Aufnahme tippen': 'sounds/zum_anhoeren.m4a',
 };
 const voice = new Audio();
 // Load the clips once as in-memory files (plays reliably in Safari, also offline via the service worker).

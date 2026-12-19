@@ -2,7 +2,7 @@
 const CACHE = 'erinnerungen';
 const FILES = ['./', './manifest.json', './icon.png',
   './sounds/aufnahme_gestartet.m4a', './sounds/aufnahme_gespeichert.m4a',
-  './sounds/zum_anhoeren_auf_eine_aufnahme_tippen.m4a'];
+  './sounds/zum_anhoeren.m4a'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
